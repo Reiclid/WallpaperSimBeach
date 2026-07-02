@@ -1,0 +1,14 @@
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  background-color: #000;
+}
+
+canvas {
+  aspect-ratio: 1/1;
+  width: 100%;
+  display: block;
+  background-color: #000;
+  image-rendering: pixelated;
+}
