@@ -1,3 +1,5 @@
+declare const THREE: any;
+
 interface Coordinate {
   x: number;
   y: number;
@@ -110,32 +112,27 @@ class BeachSystem {
   particles: Particle[] = [];
   sandParticles: SandParticle[] = [];
   waterParticles: WaterParticle[] = [];
-  canvas: HTMLCanvasElement = document.createElement('canvas');
+
   canvasWidth: number = 1600;
   canvasHeight: number = 800;
   worldX: number = 0;
   worldY: number = 0;
-
   cellSize: number = 8;
-  ctx = this.canvas.getContext('2d');
+  waterParticlesCount: number = 1;
+
   time: number = 0;
   perlin = new PerlinNoise();
   grid: Particle[][] = [];
-  waterParticlesCount: number = 1;
+
+  private scene!: any;
+  private camera!: any;
+  private renderer!: any;
+  private instancedMesh!: any; // Один меш для всіх кубів світу
+  private dummy = new THREE.Object3D(); // Допоміжний об'єкт для трансформацій
+
 
   constructor() {
-    // 1. Внутрішня роздільна здатність Canvas (кількість точок для малювання)
-    this.canvas.width = this.canvasWidth;
-    this.canvas.height = this.canvasHeight;
 
-    // 2. ЖОРСТКИЙ візуальний розмір на екрані через CSS (щоб нічого не розтягувалось і не стискалось)
-    this.canvas.style.width = `${this.canvasWidth}px`;
-    this.canvas.style.height = `${this.canvasHeight}px`;
-    this.canvas.style.display = "block";
-
-    document.body.appendChild(this.canvas);
-
-    // 3. Розрахунок сітки під цей розмір
     this.worldX = Math.floor(this.canvasWidth / this.cellSize);
     this.worldY = Math.floor(this.canvasHeight / this.cellSize);
 
@@ -148,7 +145,41 @@ class BeachSystem {
       particles: []
     };
 
+    // 2. ІНІЦІАЛІЗАЦІЯ THREE.JS СЦЕНИ
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x202020); // Темний фон
+
+    // Камера (Кут огляду 45, пропорції екрана, ближня і дальня межа)
+    this.camera = new THREE.PerspectiveCamera(45, this.canvasWidth / this.canvasHeight, 0.1, 1000);
+
+    // Ставимо камеру зверху під кутом, щоб бачити 3D об'єм
+    this.camera.position.set(this.worldX / 2, -this.worldY * 0.8, this.worldX * 0.7);
+    this.camera.lookAt(this.worldX / 2, this.worldY / 2, 0);
+
+    // Рендерер
+    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    this.renderer.setSize(this.canvasWidth, this.canvasHeight);
+    document.body.appendChild(this.renderer.domElement);
+
+    // Додамо трохи світла, щоб бачити об'єм вокселів
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+    this.scene.add(ambientLight);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.6);
+    dirLight.position.set(this.worldX / 2, -this.worldY, 200);
+    this.scene.add(dirLight);
+
     this.init();
+
+    // 3. СТВОРЕННЯ INSTANCED MESH
+    // Максимальна кількість кубів = всі клітинки піску + ліміт води (15000)
+    const maxInstances = (this.worldX * this.worldY) + 15000;
+
+    // Створюємо базову геометрію куба розміром 1х1х1 логічна одиниця
+    const geometry = new THREE.BoxGeometry(0.95, 0.95, 0.95); // 0.95 щоб було видно межі кубів
+    const material = new THREE.MeshPhongMaterial({ vertexColors: true });
+
+    this.instancedMesh = new THREE.InstancedMesh(geometry, material, maxInstances);
+    this.scene.add(this.instancedMesh);
   }
 
   init() {
@@ -220,7 +251,7 @@ class BeachSystem {
     }
 
     // Висота, яку додає ОДНА крапля води до загального рівня
-    const WATER_HEIGHT_STEP = 1.0;
+    const WATER_HEIGHT_STEP = 0.2;
 
     // 2. Прораховуємо рух ЛИШЕ для існуючих частинок води
     for (let water of this.waterParticles) {
@@ -305,24 +336,49 @@ class BeachSystem {
 
   loop() {
 
-    if (!this.ctx) return;
-
-    this.ctx.clearRect(0, 0, this.world.size.x, this.world.size.y);
-
     this.updateWaterPhysics();
 
+    let instanceIdx = 0;
 
-    for (let Particle of this.world.particles) {
-      this.ctx.fillStyle = `rgba(${Particle.color[0]}, ${Particle.color[1]}, ${Particle.color[2]}, ${Particle.color[3]})`;
+    // Оновлюємо позицію та колір кожного куба в 3D просторі
+    for (let particle of this.world.particles) {
+      
+      // Встановлюємо 3D позицію для поточного куба
+      // X та Y беремо з сітки, а Z — це реальна фізична висота частинки!
+      this.dummy.position.set(
+        particle.coordinate.x,
+        particle.coordinate.y,
+        particle.coordinate.z * 10 // Множимо на 10 для більшої візуальної рельєфності
+      );
+      
+      // Якщо це вода, можна зробити куб трохи вищим, або масштабувати залежно від типу
+      this.dummy.scale.set(1, 1, particle.type === 'water' ? 0.5 : 1);
+      this.dummy.updateMatrix();
 
-      // Множимо логічні координати сітки на cellSize, щоб отримати позицію в пікселях канваса
-      const screenX = Particle.coordinate.x * this.cellSize;
-      const screenY = Particle.coordinate.y * this.cellSize;
+      // Передаємо матрицю трансформації в InstancedMesh
+      this.instancedMesh.setMatrixAt(instanceIdx, this.dummy.matrix);
 
-      this.ctx.fillRect(screenX, screenY, this.cellSize, this.cellSize);
+      // Передаємо колір у форматі THREE.Color (значення від 0 до 1)
+      const r = particle.color[0] / 255;
+      const g = particle.color[1] / 255;
+      const b = particle.color[2] / 255;
+      this.instancedMesh.setColorAt(instanceIdx, new THREE.Color(r, g, b));
+
+      instanceIdx++;
     }
 
-    this.time += 0.01;
+    // Повідомляємо Three.js, що дані оновилися і треба перемалювати кадр
+    this.instancedMesh.instanceMatrix.needsUpdate = true;
+    if (this.instancedMesh.instanceColor) {
+      this.instancedMesh.instanceColor.needsUpdate = true;
+    }
+
+    // Робимо рендер сцени з нашою камерою
+    this.renderer.render(this.scene, this.camera);
+
+    // Обертаємо трохи сцену для ефекту динамічного 3D, якщо потрібно
+    // this.camera.position.x = this.worldX / 2 + Math.sin(Date.now() * 0.0005) * 20;
+
     requestAnimationFrame(() => this.loop());
   }
 
