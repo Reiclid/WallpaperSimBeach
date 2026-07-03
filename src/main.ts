@@ -6,19 +6,34 @@ interface Coordinate {
   z: number;
 }
 
+interface Sizes {
+  x: number;
+  y: number;
+  z: number;
+}
+
 interface SandParticle {
   coordinate: Coordinate;
+  size: Sizes;
   type: 'sand';
-  color: [number, number, number, number]; // [R, G, B, A]
+  color: []; // [R, G, B, A]
 }
 
 interface WaterParticle {
   coordinate: Coordinate;
+  size: Sizes;
   type: 'water';
-  color: [number, number, number, number];
+  color: [68, 164, 253, 0.1];
 }
 
-type Particle = SandParticle | WaterParticle;
+interface AirParticle {
+  coordinate: Coordinate;
+  size: Sizes;
+  type: 'air';
+  color: [0, 0, 0, 0];
+}
+
+type Particle = SandParticle | WaterParticle | AirParticle;
 
 interface World {
   size: {
@@ -26,7 +41,7 @@ interface World {
     y: number,
     z: number,
   },
-  particles: Particle[];
+  particles: Particle[][][];
 }
 
 class PerlinNoise {
@@ -109,38 +124,39 @@ function gaussianRandom(mean: number = 0, stdev: number = 1): number {
 
 class BeachSystem {
   world!: World;
-  particles: Particle[] = [];
-  sandParticles: SandParticle[] = [];
-  waterParticles: WaterParticle[] = [];
+  airParticles: AirParticle[] = [];
+  staticParticles: SandParticle[] = [];
+  dynamicParticles: WaterParticle[] = [];
 
-  canvasWidth: number = 1600;
+  canvasWidth: number = 800;
   canvasHeight: number = 800;
-  worldX: number = 0;
-  worldY: number = 0;
+  worldX: number = 250;
+  worldZ: number = 250;
+  worldY: number = 30;
   cellSize: number = 8;
   waterParticlesCount: number = 1;
 
   time: number = 0;
   perlin = new PerlinNoise();
-  grid: Particle[][] = [];
+
 
   private scene!: any;
   private camera!: any;
+  private controls: any;
   private renderer!: any;
   private instancedMesh!: any; // Один меш для всіх кубів світу
   private dummy = new THREE.Object3D(); // Допоміжний об'єкт для трансформацій
 
 
   constructor() {
-
-    this.worldX = Math.floor(this.canvasWidth / this.cellSize);
-    this.worldY = Math.floor(this.canvasHeight / this.cellSize);
+    this.canvasWidth = window.innerWidth;
+    this.canvasHeight = window.innerHeight;
 
     this.world = {
       size: {
         x: this.worldX,
         y: this.worldY,
-        z: 100,
+        z: this.worldZ,
       },
       particles: []
     };
@@ -153,7 +169,7 @@ class BeachSystem {
     this.camera = new THREE.PerspectiveCamera(45, this.canvasWidth / this.canvasHeight, 0.1, 1000);
 
     // Ставимо камеру зверху під кутом, щоб бачити 3D об'єм
-    this.camera.position.set(this.worldX / 2, -this.worldY * 0.8, this.worldX * 0.7);
+    this.camera.position.set(this.worldX * 1.2, this.worldY * 0.1, this.worldX * 0.3);
     this.camera.lookAt(this.worldX / 2, this.worldY / 2, 0);
 
     // Рендерер
@@ -172,213 +188,159 @@ class BeachSystem {
 
     // 3. СТВОРЕННЯ INSTANCED MESH
     // Максимальна кількість кубів = всі клітинки піску + ліміт води (15000)
-    const maxInstances = (this.worldX * this.worldY) + 15000;
+    const maxInstances = (this.worldX * this.worldY * this.worldZ);
 
     // Створюємо базову геометрію куба розміром 1х1х1 логічна одиниця
-    const geometry = new THREE.BoxGeometry(0.95, 0.95, 0.95); // 0.95 щоб було видно межі кубів
-    const material = new THREE.MeshPhongMaterial({ vertexColors: true });
+    const geometry = new THREE.BoxGeometry(1.0, 1.0, 1.0); // 0.95 щоб було видно межі кубів
+    const material = new THREE.MeshPhongMaterial({ color: 0xffffff });
 
     this.instancedMesh = new THREE.InstancedMesh(geometry, material, maxInstances);
     this.scene.add(this.instancedMesh);
+
+    this.controls = new THREE.OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = true; // Плавне гальмування (ефект інерції)
+    this.controls.dampingFactor = 0.05;
+    // this.controls.maxPolarAngle = Math.PI / 2 - 0.05; // Не дозволяє камері заглядати ПІД землю
+    this.controls.minDistance = 10;  // Максимальне наближення
+    this.controls.maxDistance = 500; // Максимальне віддалення
+
+    // 2. Спрямоване світло (наше "Сонце")
+    const sunLight = new THREE.DirectionalLight(0xffffff, 0.8);
+    // Позиціонуємо сонце високо над центром світу
+    sunLight.position.set(this.worldX / 2, this.worldY * 2, 150);
+    this.scene.add(sunLight);
+
+    sunLight.castShadow = true;
+    // Налаштування якості тіней (чим більше, тим чіткіше, але важче для відеокарти)
+    sunLight.shadow.mapSize.width = 2048;
+    sunLight.shadow.mapSize.height = 2048;
+
+    // Межі, в яких сонце "бачить" світ для тіней
+    sunLight.shadow.camera.near = 0.5;
+    sunLight.shadow.camera.far = 500;
+    const d = 150; // Розмір зони покриття тінями
+    sunLight.shadow.camera.left = -d;
+    sunLight.shadow.camera.right = d;
+    sunLight.shadow.camera.top = d;
+    sunLight.shadow.camera.bottom = -d;
+
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
   }
 
   init() {
-    this.world.particles = [];
-    this.waterParticles = [];
-    this.waterParticlesCount = 0;
+    this.worldInit(this.world);
+    this.initSandParticles(this.world);
+  }
 
-    this.grid = Array.from({ length: this.world.size.x }, () => []);
+  worldInit(world: World) {
+    world.particles = Array.from({ length: world.size.x }, (_, x) =>
+      Array.from({ length: world.size.y }, (_, y) =>
+        Array.from({ length: world.size.z }, (_, z) => {
+          const airParticle: AirParticle = {
+            coordinate: { x, y, z },
+            size: { x: 1, y: 1, z: 1 },
+            type: 'air',
+            color: [0, 0, 0, 0]
+          };
 
-    for (let i = 0; i < this.world.size.x; i++) {
-      for (let j = 0; j < this.world.size.y; j++) {
-        let sandParticles: SandParticle = {
-          coordinate: {
-            x: i,
-            y: j,
-            z: 1,
-          },
-          type: 'sand',
-          color: [252, 214, 110, 1.0]
-        };
+          return airParticle;
+        })
+      )
+    ) as World['particles'];
+  }
 
-        let colory = (Math.cos(((j + this.worldY) / this.world.size.y) * Math.PI) * this.worldY + this.worldY) * 0.5;
-        sandParticles.coordinate.z = colory / this.worldY;
+  initSandParticles(world: World) {
+    for (let i = 0; i < world.size.x; i++) {
+      for (let j = 0; j < world.size.z; j++) {
 
-        sandParticles.color = [252, 214, 110, 1.0];
+        // Повертаємо твою оригінальну математику хвилі
+        // j + this.worldZ ділимо на size.z
+        let colory = (Math.cos(((j + this.worldZ) / this.world.size.z) * Math.PI) * this.worldZ + this.worldZ) * 0.5;
 
-        this.grid[i][j] = sandParticles;
-        this.world.particles.push(sandParticles);
+        // Масштабуємо висоту, щоб вона давала адекватну кількість кубів (наприклад, округляємо до цілих вокселів)
+        const sandHeight = Math.max(1, Math.round(colory / 10));
+
+        for (let y = 0; y < sandHeight; y++) {
+          // Створюємо чистий об'єкт піску
+          const sand: SandParticle = {
+            coordinate: { x: i, y, z: j },
+            size: { x: 1, y: 1, z: 1 },
+            type: 'sand',
+            color: [] // Твій інтерфейс очікує []
+          };
+
+          // Записуємо його у світ замість повітря
+          world.particles[i][y][j] = sand;
+
+          // Тепер пуш у масив пройде без помилок
+          this.staticParticles.push(sand);
+        }
       }
     }
-
-
   }
+
 
   updateWaterPhysics() {
 
-    if (this.waterParticlesCount < 15000) {
-      for (let i = 0; i < 100; i++) {
-        // 1. Додаємо 1 нову краплю води у випадкове місце (як у вашому коді)
-        const spawnX = Math.floor(Math.random() * this.world.size.x);
-        const spawnY = Math.floor(Math.random() * this.world.size.y);
+  }
 
-        let waterParticle: Particle = {
-          coordinate: {
-            x: spawnX,
-            y: spawnY,
-            // Фізична висота води = висота піску в цій точці + невеликий бонус, що вона зверху
-            z: this.grid[spawnX][spawnY].coordinate.z + 1
-          },
-          type: 'water',
-          color: [68, 164, 253, 0.1]
+  // Допоміжний метод для отримання твоїх пріоритетних напрямків
+  // private getShuffledDirections(): [number, number][] {
 
-        };
+  // }
 
-        this.waterParticlesCount++;
-        this.waterParticles.push(waterParticle);
-        this.world.particles.push(waterParticle);
-      }
-    }
+  updateRenderBuffers() {
+    let instanceIdx = 0;
 
-    // --- 2. СТВОРЮЄМО КАРТУ ЩІЛЬНОСТІ ВОДИ ---
-    // Масив розміром з карту, де рахуємо скільки крапель у кожній клітинці
-    const waterMap: number[][] = Array.from({ length: this.world.size.x }, () =>
-      new Array(this.world.size.y).fill(0)
-    );
+    for (let x = 0; x < this.world.size.x; x++) {
+      for (let y = 0; y < this.world.size.y; y++) { // Просто йдемо знизу вгору
+        for (let z = 0; z < this.world.size.z; z++) {
+          const particle = this.world.particles[x][y][z];
 
-    for (let water of this.waterParticles) {
-      waterMap[water.coordinate.x][water.coordinate.y]++;
-    }
+          // Повітря пропускаємо відразу, без детекту topY
+          if (!particle || particle.type === 'air') continue;
 
-    // Висота, яку додає ОДНА крапля води до загального рівня
-    const WATER_HEIGHT_STEP = 0.2;
+          this.dummy.position.set(x, y + 0.5, z);
+          this.dummy.scale.set(particle.size.x, particle.size.y, particle.size.z);
+          this.dummy.updateMatrix();
+          this.instancedMesh.setMatrixAt(instanceIdx, this.dummy.matrix);
 
-    // 2. Прораховуємо рух ЛИШЕ для існуючих частинок води
-    for (let water of this.waterParticles) {
-
-      // 1. Заповнюємо групи (як і було)
-      const straightDirections: [number, number][] = [];
-      const diagonalDirections: [number, number][] = [];
-
-      for (let dx = -1; dx <= 1; dx++) {
-        for (let dy = -1; dy <= 1; dy++) {
-          if (dx === 0 && dy === 0) continue;
-          if (dx === 0 || dy === 0) straightDirections.push([dx, dy]);
-          else diagonalDirections.push([dx, dy]);
-        }
-      }
-
-      // 2. Функція для ІДЕАЛЬНОГО перемішування (Fisher-Yates)
-      function shuffle(array: [number, number][]) {
-        for (let i = array.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [array[i], array[j]] = [array[j], array[i]];
-        }
-      }
-
-      // 3. Перемішуємо кожну групу чесно
-      shuffle(straightDirections);
-      shuffle(diagonalDirections);
-
-      // 4. Об'єднуємо
-      const directions = [...straightDirections, ...diagonalDirections];
-
-      let lowestNeighborX = water.coordinate.x;
-      let lowestNeighborY = water.coordinate.y;
-
-      // Повна висота ПОТОЧНОЇ клітинки = пісок + вся вода над ним
-      let currentSandZ = this.grid[water.coordinate.x][water.coordinate.y].coordinate.z;
-      let currentWaterCount = waterMap[water.coordinate.x][water.coordinate.y];
-      let currentTotalMinZ = currentSandZ + (currentWaterCount * WATER_HEIGHT_STEP);
-
-      let currentTotalZ = currentSandZ + (currentWaterCount * WATER_HEIGHT_STEP);
-
-      // Шукаємо сусідів з найменшою ПОВНОЮ висотою
-      for (let [dx, dy] of directions) {
-        let nX = water.coordinate.x + dx;
-        let nY = water.coordinate.y + dy;
-
-        if (nX >= 0 && nX < this.world.size.x && nY >= 0 && nY < this.world.size.y) {
-          let neighborSand = this.grid[nX][nY];
-          let neighborWaterCount = waterMap[nX][nY];
-
-          // Повна висота сусіда (пісок + вода)
-          let neighborTotalZ = neighborSand.coordinate.z + (neighborWaterCount * WATER_HEIGHT_STEP);
-
-          // Вода потече ТІЛЬКИ якщо сусід нижчий мінімум на величину порогу FLOW_THRESHOLD
-          if (currentTotalZ > neighborTotalZ) {
-            if (neighborTotalZ < currentTotalMinZ) {
-              currentTotalMinZ = neighborTotalZ;
-              lowestNeighborX = nX;
-              lowestNeighborY = nY;
-            }
+          let r = 0, g = 0, b = 0;
+          if (particle.type === 'sand') {
+            const colorFactor = y / 10;
+            r = 252 / 255;
+            g = (150 + (64 * colorFactor)) / 255;
+            b = 110 / 255;
+          } else if (particle.type === 'water') {
+            r = 68 / 255; g = 164 / 255; b = 253 / 255;
           }
+
+          this.instancedMesh.setColorAt(instanceIdx, new THREE.Color(r, g, b));
+          instanceIdx++;
         }
       }
+    }
 
-      // Якщо знайшли місце, де сумарна висота менша — перетікаємо туди
-      if (lowestNeighborX !== water.coordinate.x || lowestNeighborY !== water.coordinate.y) {
-        // Оновлюємо карту води (крапля йде з поточної клітинки в нову)
-        waterMap[water.coordinate.x][water.coordinate.y]--;
-        waterMap[lowestNeighborX][lowestNeighborY]++;
-
-        // Міняємо координати самої краплі
-        water.coordinate.x = lowestNeighborX;
-        water.coordinate.y = lowestNeighborY;
-
-        // Візуальне z для рендеру (просто кладемо її поверх нового рельєфу)
-        water.coordinate.z = this.grid[lowestNeighborX][lowestNeighborY].coordinate.z + (waterMap[lowestNeighborX][lowestNeighborY] * WATER_HEIGHT_STEP);
-      }
+    this.instancedMesh.count = instanceIdx;
+    this.instancedMesh.instanceMatrix.needsUpdate = true;
+    if (this.instancedMesh.instanceColor) {
+      this.instancedMesh.instanceColor.needsUpdate = true;
     }
   }
 
 
 
   loop() {
-
+    this.controls.update();
     this.updateWaterPhysics();
 
-    let instanceIdx = 0;
+    // this.updateRenderBuffers();
 
-    // Оновлюємо позицію та колір кожного куба в 3D просторі
-    for (let particle of this.world.particles) {
-      
-      // Встановлюємо 3D позицію для поточного куба
-      // X та Y беремо з сітки, а Z — це реальна фізична висота частинки!
-      this.dummy.position.set(
-        particle.coordinate.x,
-        particle.coordinate.y,
-        particle.coordinate.z * 10 // Множимо на 10 для більшої візуальної рельєфності
-      );
-      
-      // Якщо це вода, можна зробити куб трохи вищим, або масштабувати залежно від типу
-      this.dummy.scale.set(1, 1, particle.type === 'water' ? 0.5 : 1);
-      this.dummy.updateMatrix();
+    range
 
-      // Передаємо матрицю трансформації в InstancedMesh
-      this.instancedMesh.setMatrixAt(instanceIdx, this.dummy.matrix);
-
-      // Передаємо колір у форматі THREE.Color (значення від 0 до 1)
-      const r = particle.color[0] / 255;
-      const g = particle.color[1] / 255;
-      const b = particle.color[2] / 255;
-      this.instancedMesh.setColorAt(instanceIdx, new THREE.Color(r, g, b));
-
-      instanceIdx++;
-    }
-
-    // Повідомляємо Three.js, що дані оновилися і треба перемалювати кадр
-    this.instancedMesh.instanceMatrix.needsUpdate = true;
-    if (this.instancedMesh.instanceColor) {
-      this.instancedMesh.instanceColor.needsUpdate = true;
-    }
-
-    // Робимо рендер сцени з нашою камерою
     this.renderer.render(this.scene, this.camera);
-
-    // Обертаємо трохи сцену для ефекту динамічного 3D, якщо потрібно
-    // this.camera.position.x = this.worldX / 2 + Math.sin(Date.now() * 0.0005) * 20;
-
     requestAnimationFrame(() => this.loop());
   }
 
