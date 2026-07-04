@@ -130,9 +130,9 @@ class BeachSystem {
 
   canvasWidth: number = 800;
   canvasHeight: number = 800;
-  worldX: number = 250;
-  worldZ: number = 250;
-  worldY: number = 30;
+  worldX: number = 500;
+  worldZ: number = 500;
+  worldY: number = 100;
   cellSize: number = 8;
   waterParticlesCount: number = 1;
 
@@ -184,8 +184,6 @@ class BeachSystem {
     dirLight.position.set(this.worldX / 2, -this.worldY, 200);
     this.scene.add(dirLight);
 
-    this.init();
-
     // 3. СТВОРЕННЯ INSTANCED MESH
     // Максимальна кількість кубів = всі клітинки піску + ліміт води (15000)
     const maxInstances = (this.worldX * this.worldY * this.worldZ);
@@ -202,7 +200,7 @@ class BeachSystem {
     this.controls.dampingFactor = 0.05;
     // this.controls.maxPolarAngle = Math.PI / 2 - 0.05; // Не дозволяє камері заглядати ПІД землю
     this.controls.minDistance = 10;  // Максимальне наближення
-    this.controls.maxDistance = 500; // Максимальне віддалення
+    this.controls.maxDistance = 1500; // Максимальне віддалення
 
     // 2. Спрямоване світло (наше "Сонце")
     const sunLight = new THREE.DirectionalLight(0xffffff, 0.8);
@@ -227,11 +225,15 @@ class BeachSystem {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
+    this.init();
   }
 
   init() {
     this.worldInit(this.world);
     this.initSandParticles(this.world);
+    this.initWaterParticles(this.world);
+
+    this.initStaticBuffer(this.world.particles);
   }
 
   worldInit(world: World) {
@@ -268,7 +270,7 @@ class BeachSystem {
             coordinate: { x: i, y, z: j },
             size: { x: 1, y: 1, z: 1 },
             type: 'sand',
-            color: [] // Твій інтерфейс очікує []
+            color: []
           };
 
           // Записуємо його у світ замість повітря
@@ -281,9 +283,108 @@ class BeachSystem {
     }
   }
 
+  initWaterParticles(world: World) {
+
+    let spawnX = Math.floor(Math.random() * world.size.x);
+    let spawnZ = Math.floor(Math.random() * world.size.z);
+
+    const water: WaterParticle = {
+      coordinate: {
+        x: spawnX,
+        y: 29,
+        z: spawnZ,
+      },
+      size: {
+        x: 1,
+        y: 1,
+        z: 1,
+      },
+      type: 'water',
+      color: [68, 164, 253, 0.1],
+    }
+
+    world.particles[spawnX][29][spawnZ] = water;
+
+    this.dynamicParticles.push(water);
+  }
+
 
   updateWaterPhysics() {
 
+  }
+
+  private isBlockHidden(x: number, y: number, z: number, particles3D: Particle[][][]): boolean {
+    const neighbors = [
+      { dx: -1, dy: 0, dz: 0 }, // зліва
+      { dx: 1, dy: 0, dz: 0 }, // справа
+      { dx: 0, dy: -1, dz: 0 }, // знизу
+      { dx: 0, dy: 1, dz: 0 }, // зверху
+      { dx: 0, dy: 0, dz: -1 }, // ззаду
+      { dx: 0, dy: 0, dz: 1 }  // спереду
+    ];
+
+    for (const n of neighbors) {
+      const nx = x + n.dx;
+      const ny = y + n.dy;
+      const nz = z + n.dz;
+
+      if (nx < 0 || ny < 0 || nz < 0) return false;
+
+      const neighbor = particles3D[nx]?.[ny]?.[nz];
+
+      if (!neighbor || neighbor.type === 'air') {
+        return false;
+      }
+    }
+
+
+    return true;
+  }
+
+  initStaticBuffer(particles3D: Particle[][][]) {
+    if (!this.instancedMesh) return;
+
+    let instanceIdx = 0;
+
+    for (const particle of this.staticParticles) {
+      const px = Math.floor(particle.coordinate.x);
+      const py = Math.floor(particle.coordinate.y);
+      const pz = Math.floor(particle.coordinate.z);
+
+      // ОПТИМІЗАЦІЯ: Якщо блок закритий з 6 сторін — пропускаємо його
+      if (this.isBlockHidden(px, py, pz, particles3D)) {
+        continue;
+      }
+
+      // Встановлюємо позицію та масштаб лише для ВИДИМИХ блоків
+      this.dummy.position.set(particle.coordinate.x, particle.coordinate.y + 0.5, particle.coordinate.z);
+      this.dummy.scale.set(particle.size.x, particle.size.y, particle.size.z);
+      this.dummy.updateMatrix();
+      this.instancedMesh.setMatrixAt(instanceIdx, this.dummy.matrix);
+
+      // Розрахунок кольору
+      let r = 0, g = 0, b = 0;
+      if (particle.type === 'sand') {
+        const colorFactor = particle.coordinate.y / 10;
+        r = 252 / 255;
+        g = (150 + (64 * colorFactor)) / 255;
+        b = 110 / 255;
+      } else if (particle.type === 'water') {
+        r = 68 / 255; g = 164 / 255; b = 253 / 255;
+      }
+
+      this.instancedMesh.setColorAt(instanceIdx, new THREE.Color(r, g, b));
+      instanceIdx++;
+    }
+
+    // Задаємо реальну кількість видимих інстансів для рендеру
+    this.instancedMesh.count = instanceIdx;
+
+    // Оновлюємо буфери
+    this.instancedMesh.instanceMatrix.needsUpdate = true;
+    if (this.instancedMesh.instanceColor) {
+      this.instancedMesh.instanceColor.needsUpdate = true;
+    }
   }
 
   // Допоміжний метод для отримання твоїх пріоритетних напрямків
@@ -291,54 +392,19 @@ class BeachSystem {
 
   // }
 
-  updateRenderBuffers() {
-    let instanceIdx = 0;
-
-    for (let x = 0; x < this.world.size.x; x++) {
-      for (let y = 0; y < this.world.size.y; y++) { // Просто йдемо знизу вгору
-        for (let z = 0; z < this.world.size.z; z++) {
-          const particle = this.world.particles[x][y][z];
-
-          // Повітря пропускаємо відразу, без детекту topY
-          if (!particle || particle.type === 'air') continue;
-
-          this.dummy.position.set(x, y + 0.5, z);
-          this.dummy.scale.set(particle.size.x, particle.size.y, particle.size.z);
-          this.dummy.updateMatrix();
-          this.instancedMesh.setMatrixAt(instanceIdx, this.dummy.matrix);
-
-          let r = 0, g = 0, b = 0;
-          if (particle.type === 'sand') {
-            const colorFactor = y / 10;
-            r = 252 / 255;
-            g = (150 + (64 * colorFactor)) / 255;
-            b = 110 / 255;
-          } else if (particle.type === 'water') {
-            r = 68 / 255; g = 164 / 255; b = 253 / 255;
-          }
-
-          this.instancedMesh.setColorAt(instanceIdx, new THREE.Color(r, g, b));
-          instanceIdx++;
-        }
-      }
-    }
-
-    this.instancedMesh.count = instanceIdx;
-    this.instancedMesh.instanceMatrix.needsUpdate = true;
-    if (this.instancedMesh.instanceColor) {
-      this.instancedMesh.instanceColor.needsUpdate = true;
-    }
-  }
-
-
 
   loop() {
     this.controls.update();
+
     this.updateWaterPhysics();
 
-    // this.updateRenderBuffers();
 
-    range
+    // for (const particle of this.dynamicParticles) {
+
+    // }
+
+
+
 
     this.renderer.render(this.scene, this.camera);
     requestAnimationFrame(() => this.loop());
