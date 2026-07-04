@@ -23,7 +23,7 @@ interface WaterParticle {
   coordinate: Coordinate;
   size: Sizes;
   type: 'water';
-  color: [68, 164, 253, 0.1];
+  color: [68, 164, 253, 0.7];
 }
 
 interface AirParticle {
@@ -130,8 +130,8 @@ class BeachSystem {
 
   canvasWidth: number = 800;
   canvasHeight: number = 800;
-  worldX: number = 500;
-  worldZ: number = 500;
+  worldX: number = 300;
+  worldZ: number = 300;
   worldY: number = 100;
   cellSize: number = 8;
   waterParticlesCount: number = 1;
@@ -144,8 +144,8 @@ class BeachSystem {
   private camera!: any;
   private controls: any;
   private renderer!: any;
-  private instancedMesh!: any; // Один меш для всіх кубів світу
-  private dummy = new THREE.Object3D(); // Допоміжний об'єкт для трансформацій
+  private instancedMesh!: any;
+  private dummy = new THREE.Object3D();
 
 
   constructor() {
@@ -231,9 +231,9 @@ class BeachSystem {
   init() {
     this.worldInit(this.world);
     this.initSandParticles(this.world);
-    this.initWaterParticles(this.world);
 
     this.initStaticBuffer(this.world.particles);
+    this.initWaterParticles(this.world);
   }
 
   worldInit(world: World) {
@@ -291,7 +291,7 @@ class BeachSystem {
     const water: WaterParticle = {
       coordinate: {
         x: spawnX,
-        y: 29,
+        y: 25,
         z: spawnZ,
       },
       size: {
@@ -300,7 +300,7 @@ class BeachSystem {
         z: 1,
       },
       type: 'water',
-      color: [68, 164, 253, 0.1],
+      color: [68, 164, 253, 0.7],
     }
 
     world.particles[spawnX][29][spawnZ] = water;
@@ -351,7 +351,6 @@ class BeachSystem {
       const py = Math.floor(particle.coordinate.y);
       const pz = Math.floor(particle.coordinate.z);
 
-      // ОПТИМІЗАЦІЯ: Якщо блок закритий з 6 сторін — пропускаємо його
       if (this.isBlockHidden(px, py, pz, particles3D)) {
         continue;
       }
