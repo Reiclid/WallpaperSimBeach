@@ -12,16 +12,29 @@ interface Sizes {
   z: number;
 }
 
+interface Vector3 {
+  Vx: number;
+  Vy: number;
+  Vz: number;
+}
+
+interface Physics {
+  mass: number;
+  velocity: Vector3;
+  pressure: number;
+}
+
 interface SandParticle {
   coordinate: Coordinate;
   size: Sizes;
   type: 'sand';
-  color: []; // [R, G, B, A]
+  color: [];
 }
 
 interface WaterParticle {
   coordinate: Coordinate;
   size: Sizes;
+  physics: Physics;
   type: 'water';
   color: [68, 164, 253, 0.7];
 }
@@ -37,9 +50,9 @@ type Particle = SandParticle | WaterParticle | AirParticle;
 
 interface World {
   size: {
-    x: number,
-    y: number,
-    z: number,
+    x: number;
+    y: number;
+    z: number;
   },
   particles: Particle[][][];
 }
@@ -291,13 +304,22 @@ class BeachSystem {
     const water: WaterParticle = {
       coordinate: {
         x: spawnX,
-        y: 25,
+        y: 25.0,
         z: spawnZ,
       },
       size: {
-        x: 1,
-        y: 1,
-        z: 1,
+        x: 1.0,
+        y: 1.0,
+        z: 1.0,
+      },
+      physics: {
+        mass: 1.0,
+        velocity: {
+          Vx: 0.0,
+          Vy: 0.0,
+          Vz: 0.0,
+        },
+        pressure: 1.0
       },
       type: 'water',
       color: [68, 164, 253, 0.7],
@@ -309,7 +331,7 @@ class BeachSystem {
   }
 
 
-  updateWaterPhysics() {
+  updateWaterPhysics(waterParticle: WaterParticle[]) {
 
   }
 
@@ -395,7 +417,7 @@ class BeachSystem {
   loop() {
     this.controls.update();
 
-    this.updateWaterPhysics();
+    this.updateWaterPhysics(this.dynamicParticles);
 
 
     // for (const particle of this.dynamicParticles) {
